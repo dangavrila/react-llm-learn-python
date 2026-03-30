@@ -112,6 +112,19 @@ class AgentState:
     """
 
     """Captures a frozen copy for checkpointing."""
+
+    def __init__(self):
+        self.metadata = None
+        self.scratchpad = None
+        self.iteration = None
+        self.agent_id = None
+
+    def __init(self, agent_id: str):
+        self.agent_id = agent_id
+        self.metadata = None
+        self.scratchpad = None
+        self.iteration = None
+
     def snapshot(self) -> dict[str, Any]:
         """
         Memento: capture the current state as a serializable dict.
@@ -133,7 +146,7 @@ class AgentState:
             "metadata": dict(self.metadata)
         }
 
-    def restore(cls, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def restore(cls, snapshot: dict[str, Any]) -> AgentState:
         """Memento: rebuild state from a previously captured snapshot."""
         state = cls(agent_id=snapshot["agent_id"])
         state.status = AgentStatus(snapshot["status"])
