@@ -111,7 +111,118 @@ class ReactAgent:
         for message in input_messages:
             await self.memory.add(message)
 
+        for iteration in range(self.max_iterations):
+            state.iteration = iteration
+            state.status = AgentStatus.THINKING
+
+            # 1. Observe - gather context from memory
+            context = await self.memory.get_context(
+                query=input_messages[-1].content if input_messages else ""
+            )
+
+            #2. Think - ask the LLM to reason and decide
+            llm_response = await self.llm.complete(
+                messages=[m.as_dict() for m in context],
+                tools=self.tool_registry.get_definitions(),
+                system=self.system_prompt
+            )
+
+            # Log the thought
+            await self.event_log.append(AgentEvent(
+                agent_id=self._agent_id,
+                event_type="thought",
+                payload={
+                    "iteration": iteration,
+                    "content": llm_response("content", ""),
+                    "stop_reason": llm_response("stop_reason", ""),
+                }
+            ))
+
+            # 3. Decide: does the LLM want to call a tool?
+            tool_calls = llm_response.get("tool_calls", [])
+
+            if not tool_calls:
+                # Terminal state: LLM produced a final answer
+                state.status = AgentStatus.DONE
+
+                final_content = llm_response("content", "")
+                final_message = AgentMessage(
+                    role=Role.ASSISTANT,
+                    content=final_content
+                )
+
+                await self.evet_log.append(AgentEvent(
+                    agent_id=self._agent_id,
+                    event_type="final_answer",
+                    payload={"content": final_content}
+                ))
+
+                return final_message
+
+            # 4. Act - execute each tool call
+            state.status = AgentStatus.ACTING
+
+            for tc in tool_calls:
+                tool_call = ToolCall(
+                    id=tc.get("id", str(uuid4())),
+                    name=tc.get("name", ""),
+                    arguments=tc.get("arguments", {})
+                )
+
+                # Checkpoint before risky tool execution
+                await self.state_store.save(
+                    state, label=f"before_{tool_call.name}"
+                )
+
+                # Log the tool call
+                await self.event_log.append(AgentEvent(
+                    agent_id=self._agent_id,
+                    event_type="tool_call",
+                    payload={
+                        "tool_call_id": tool_call.id,
+                        "name": tool_call.name,
+                        "arguments": tool_call.arguments,
+                    }
+                ))
+
+                # Execute the tool via registry
+                result = await self.tool_registry.execute(tool_call)
+
+                # Log the result (event sourcing)
+                await self.event_log.append(AgentEvent(
+                    agent_id=self._agent_id,
+                    event_type="tool_result",
+                    payload={
+                        "tool_call_id": tool_call.id,
+                        "output": result.output,
+                        "success": result.success,
+                        "error": result.error,
+                    }
+                ))
+
+                # 5. Observe - update memory with tool results
+                await self.memory.add(AgentMessage(
+                    role=Role.ASSISTANT,
+                    content=result.output,
+                    name=tool_call.name,
+                    tool_call_id=tool_call.id
+                ))
+
+                state.status = AgentStatus.OBSERVING
+
+        # Max iterations reached
+        state.status = AgentStatus.ERROR
+        await self.event_log.append(AgentEvent(
+            agent_id=self._agent_id,
+            event_type="error",
+            payload={"error": f"Max iterations ({self.max_iterations}) reached"}
+        ))
+
         return AgentMessage(
             role=Role.ASSISTANT,
             content=f"I was unable to complete the task within {self.max_iterations} steps.",
         )
+
+    def reset(self) -> None:
+        """Resets the agent's state to its initial state. Object pool pattern"""
+        self._agent_id = str(uuid4())
