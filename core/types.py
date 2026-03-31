@@ -84,8 +84,7 @@ class ToolCall:
 class AgentEvent:
     """
     An immutable event in the agent's execution trace.
-
-    Design Pattern: EVENT SOURCING
+    Pattern: event sourcing (ES)
     Instead of mutating agent state, we append events.
 
     event_type values: "thought", "tool_call", "tool_result",
@@ -104,48 +103,35 @@ class AgentState:
     """
     Mutable aggregate state — the "projection" of the event stream.
 
-    Design Pattern: MEMENTO (GoF)
+    Pattern: memento (GoF)
     The restore() class method rebuilds from a snapshot.
 
     This is NOT frozen because the orchestrator mutates it during execution.
     But every mutation also emits an event (see EventSourcedLog).
     """
-
-    """Captures a frozen copy for checkpointing."""
-
-    def __init__(self):
-        self.metadata = None
-        self.scratchpad = None
-        self.iteration = None
-        self.agent_id = None
-
-    def __init(self, agent_id: str):
-        self.agent_id = agent_id
-        self.metadata = None
-        self.scratchpad = None
-        self.iteration = None
+    agent_id: str = field(default_factory=lambda: str(uuid4()))
+    status: AgentStatus = AgentStatus.IDLE
+    messages: list[AgentMessage] = field(default_factory=list)
+    scratchpad: list[AgentEvent] = field(default_factory=list)
+    iteration: int = 0
+    max_iterations: int = 10
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def snapshot(self) -> dict[str, Any]:
         """
         Memento: capture the current state as a serializable dict.
         Used by AgentStateStore for checkpoint/restore.
         """
-        agent_id: str = field(default_factory=lambda: str(uuid4()))
-        status: AgentStatus = AgentStatus.IDLE
-        messages: list[AgentMessage] = field(default_factory=list)
-        scratchpad: list[AgentEvent] = field(default_factory=list)
-        iteration: int = 0
-        max_iterations: int = 10
-        metadata: dict[str, Any] = field(default_factory=dict)
         return {
             "agent_id": self.agent_id,
             "status": self.status.value,
             "iteration": self.iteration,
             "msg_count": len(self.messages),
             "scratchpad_length": len(self.scratchpad),
-            "metadata": dict(self.metadata)
+            "metadata": dict(self.metadata),
         }
 
+    @classmethod
     def restore(cls, snapshot: dict[str, Any]) -> AgentState:
         """Memento: rebuild state from a previously captured snapshot."""
         state = cls(agent_id=snapshot["agent_id"])

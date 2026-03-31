@@ -83,7 +83,7 @@ class SummarizingMemory:
     async def add(self, message: AgentMessage) -> None:
         self._messages.append(message)
         if len(self._messages) > self.threshold:
-            self._compact()
+            await self._compact()
 
     async def _compact(self) -> None:
         """
@@ -94,7 +94,7 @@ class SummarizingMemory:
         - event stream projection snapshots in event stores
         - .NET's IMemoryCache with eviction policy
         """
-        old_messages = self._messages[: self.keep_recent]
+        old_messages = self._messages[:-self.keep_recent]
         recent_message = self._messages[-self.keep_recent:]
 
         self._summary = await self.summarize_fn(old_messages)       # strategy pattern
@@ -108,7 +108,7 @@ class SummarizingMemory:
             context.append(
                 AgentMessage(
                     Role.SYSTEM,
-                    content=f"[]\n{self._summary})"
+                    content=f"[Summary]\n{self._summary}"
                 )
             )
         context.extend(self._messages)
@@ -118,25 +118,27 @@ class SummarizingMemory:
         self._messages.clear()
         self._summary = ""
 
-    def create_memory(
-            strategy: str = "sliding_window",
-            **kwargs: Any
-    ) -> SlidingWindowMemory | SummarizingMemory:
-        """
-        Factory method to create a memory instance following the strategy.
-        Usage:
-        memory = create_memory("sliding_window", window_size=50)
-        memory = create_memory("summarizing", summarize_fn=my_llm_summarizer)
-        """
-        if strategy == "sliding_window":
-            return SlidingWindowMemory(window_size=kwargs.get("window_size", 20))
-        elif strategy == "summarizing":
-            if "summarize_fn" not in kwargs:
-                raise ValueError("SummarizingMemory requires a summarize_fn")
-            return SummarizingMemory(
-                summarize_fn=kwargs["summarize_fn"],
-                threshold=kwargs.get("threshold", 30),
-                keep_recent=kwargs.get("keep_recent", 10),
-            )
-        else:
-            raise ValueError(f"Unknown memory strategy: {strategy}")
+
+
+def create_memory(
+        strategy: str = "sliding_window",
+        **kwargs: Any
+) -> SlidingWindowMemory | SummarizingMemory:
+    """
+    Factory function to create a memory instance following the strategy.
+    Usage:
+    memory = create_memory("sliding_window", window_size=50)
+    memory = create_memory("summarizing", summarize_fn=my_llm_summarizer)
+    """
+    if strategy == "sliding_window":
+        return SlidingWindowMemory(window_size=kwargs.get("window_size", 20))
+    elif strategy == "summarizing":
+        if "summarize_fn" not in kwargs:
+            raise ValueError("SummarizingMemory requires a summarize_fn")
+        return SummarizingMemory(
+            summarize_fn=kwargs["summarize_fn"],
+            threshold=kwargs.get("threshold", 30),
+            keep_recent=kwargs.get("keep_recent", 10),
+        )
+    else:
+        raise ValueError(f"Unknown memory strategy: {strategy}")
